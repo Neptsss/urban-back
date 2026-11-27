@@ -13,14 +13,14 @@ Backend demo **Multi-Agent Public Policy & Urban Incident Coordinator** untuk me
 - Google Gemini API dengan model `gemini-3.5-flash-lite` (dikonfigurasi di masing-masing agent)
 - Open-Meteo (konteks cuaca, jika service dapat diakses)
 - Server-Sent Events (SSE) untuk stream hasil/progres
-- Penyimpanan incident sementara di memory (`Map`), **belum menggunakan database**
+- PostgreSQL untuk penyimpanan incident dan hasil keputusan.
 
 ## 2. Arsitektur dan alur
 
 ```mermaid
 flowchart TD
     A[Postman / Next.js] --> B[Express API]
-    B --> C[POST /api/incidents\nBuat incident dan simpan sementara]
+    B --> C[POST /api/incidents\nBuat incident dan simpan ke PostgreSQL]
     C --> D[GET /api/stream\nSSE]
     D --> E[LangGraph]
     E --> F[Triage Agent]
@@ -131,12 +131,19 @@ PORT=8000
 GEMINI_API_KEY=ISI_API_KEY_ANDA
 DEMO_MODE=false
 CORS_ORIGIN=http://localhost:3000
+DATABASE_URL=postgresql://postgres:password_anda@localhost:5432/urban_incident_coordinator
 ```
+
+Koneksi PostgreSQL menggunakan driver `pg` dan connection pool di `src/services/database.js`. Alternatifnya, gunakan `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, dan `PGPASSWORD`. Untuk server yang mensyaratkan SSL, set `PGSSL=true`. Pastikan database `urban_incident_coordinator` sudah dibuat. Saat backend dijalankan, tabel `incidents` dan indeksnya dibuat otomatis jika belum ada.
+
+Cek koneksi dengan `GET http://localhost:8000/health/db`. Respons `200` berarti query PostgreSQL berhasil; `503` menunjukkan konfigurasi atau koneksi belum siap.
 
 - `PORT`: port server.
 - `GEMINI_API_KEY`: API key Gemini. Jangan commit atau membagikan file `.env`.
 - `DEMO_MODE`: `false` menggunakan pemanggilan agent AI; `true` mengizinkan fallback demo jika pipeline gagal, sesuai implementasi controller.
 - `CORS_ORIGIN`: origin frontend. Beberapa origin dapat dipisahkan dengan koma, sesuai konfigurasi backend.
+- `DATABASE_URL`: URL koneksi PostgreSQL. Jangan commit file `.env`; lindungi kredensial database seperti API key.
+- `PGSSL`: set `true` jika server PostgreSQL mewajibkan SSL.
 
 ### Langkah 4 — Jalankan backend
 
@@ -176,10 +183,11 @@ Request:
 
 ```http
 POST http://localhost:8000/api/incidents
-Content-Type: application/json
 ```
 
-Body → raw → JSON:
+Tanpa gambar, gunakan Body → raw → JSON dan pilih `application/json`. Untuk mengunggah gambar, pilih Body → form-data dengan field teks `description`, `location`, `latitude`, `longitude`, dan field file `image` (pilih tipe **File**). Biarkan Postman mengatur `Content-Type` otomatis. Format file yang diterima JPEG, PNG, WEBP, dan GIF; ukuran maksimal 10 MB. File disimpan di `storage/uploads/`, sedangkan URL lokalnya disimpan pada incident.
+
+Contoh body JSON tanpa gambar:
 
 ```json
 {
@@ -196,7 +204,7 @@ Field:
 - `location` (opsional): deskripsi lokasi.
 - `latitude` (opsional): latitude numerik.
 - `longitude` (opsional): longitude numerik.
-- `imageUrl` (opsional): URL gambar jika didukung oleh agent yang digunakan.
+- `image` (opsional): file gambar pada request multipart/form-data. `imageUrl` juga dapat digunakan untuk URL gambar HTTPS.
 
 Respons sukses umumnya berstatus `201 Created` dan berisi objek `incident`, termasuk `id`. **Simpan nilai `incident.id`**, karena diperlukan untuk request stream.
 
@@ -231,6 +239,15 @@ data: {"type":"log","log":{"content":"..."}}
 Payload SSE adalah stream, bukan satu JSON respons biasa. `200 OK` hanya berarti koneksi berhasil dibuka; bukan bukti graph selesai. Tunggu payload `decision_ready` atau `error`.
 
 > Controller menjalankan graph ketika endpoint stream dipanggil. Memanggil stream endpoint lagi dengan incident ID yang sama dapat memulai pemrosesan graph lagi; belum ada mekanisme idempotensi/pencegahan proses ganda.
+
+### C. CRUD incident
+
+- `GET /api/incidents?limit=20&offset=0` — daftar incident terbaru dengan pagination.
+- `GET /api/incidents/:id` — detail incident, termasuk keputusan jika pipeline sudah selesai.
+- `PATCH /api/incidents/:id` — ubah `description`, `location`, `latitude`, `longitude`, atau `imageUrl`; unggah/ganti file dengan field multipart `image`.
+- `DELETE /api/incidents/:id` — hapus incident.
+
+Status incident berubah menjadi `processing` ketika stream dimulai, lalu `completed`, `flagged`, atau `failed`. Keputusan akhir disimpan dalam kolom JSONB `decision`.
 
 ## 7. Troubleshooting
 

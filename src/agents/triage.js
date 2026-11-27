@@ -1,5 +1,6 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { z } from "zod";
+import { readStoredImageDataUrl } from "../services/imageStorage.js";
 const schema = z.object({
   category: z.string(),
   detectedObjects: z.array(z.string()),
@@ -20,6 +21,10 @@ const ALLOWED_IMAGE_TYPES = new Set([
 
 async function toImageDataUrl(imageUrl) {
   if (typeof imageUrl !== "string" || !imageUrl.trim()) return undefined;
+
+  if (imageUrl.startsWith("/uploads/")) {
+    return readStoredImageDataUrl(imageUrl);
+  }
 
   // LangChain's Gemini integration expects image_url to contain a data URL,
   // not a plain https URL.

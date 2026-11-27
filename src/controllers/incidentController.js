@@ -2,17 +2,44 @@
 import { randomUUID } from "node:crypto";
 import { incidentGraph } from "../graph/graph.js";
 import { makeLog } from "../utils/logger.js";
-import { demoDecision, demoStates } from "../utils/demo.js";
+import { demoDecision } from "../utils/demo.js";
+import {
+    findIncident,
+    insertIncident,
+    listIncidents,
+    removeIncident,
+    saveIncidentResult,
+    updateIncident as updateIncidentRecord,
+} from "../services/incidents.js";
+import { removeStoredImage } from "../services/imageStorage.js";
 
-export const incidents = new Map();
+function validationError(req, res, message) {
+    if (req.file) {
+        void removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+    }
+    return res.status(400).json({ error: message });
+}
 
-export function createIncident(req, res) {
+export async function createIncident(req, res) {
     const { description, location, latitude, longitude, imageUrl } = req.body || {};
 
     if (typeof description !== "string" || !description.trim()) {
-        return res.status(400).json({
-            error: "description wajib berupa string tidak kosong"
-        });
+        return validationError(req, res, "description wajib berupa string tidak kosong");
+    }
+
+    if (location != null && typeof location !== "string") {
+        return validationError(req, res, "location harus berupa string atau null");
+    }
+    if (!req.file && imageUrl != null && typeof imageUrl !== "string") {
+        return validationError(req, res, "imageUrl harus berupa string atau null");
+    }
+    for (const [key, value, min, max] of [
+        ["latitude", latitude, -90, 90],
+        ["longitude", longitude, -180, 180],
+    ]) {
+        if (value != null && (!Number.isFinite(Number(value)) || Number(value) < min || Number(value) > max)) {
+            return validationError(req, res, `${key} di luar rentang yang valid`);
+        }
     }
 
     const incident = {
@@ -21,14 +48,106 @@ export function createIncident(req, res) {
         location: location || null,
         latitude: latitude == null ? undefined : Number(latitude),
         longitude: longitude == null ? undefined : Number(longitude),
-        imageUrl: imageUrl || undefined,
+        imageUrl: req.file ? `/uploads/${req.file.filename}` : (imageUrl || undefined),
         createdAt: new Date().toISOString(),
         status: "queued"
     };
 
-    incidents.set(incident.id, incident);
+    try {
+        const saved = await insertIncident(incident);
+        return res.status(201).json({ incident: saved });
+    } catch (error) {
+        if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+        console.error("[DB] Gagal menyimpan incident:", error);
+        return res.status(500).json({ error: "Gagal menyimpan incident." });
+    }
+}
 
-    return res.status(201).json({ incident });
+export async function getIncidents(req, res) {
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+    const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
+    try {
+        const incidents = await listIncidents(limit, offset);
+        return res.json({ incidents, limit, offset });
+    } catch (error) {
+        console.error("[DB] Gagal membaca incidents:", error);
+        return res.status(500).json({ error: "Gagal membaca daftar incident." });
+    }
+}
+
+export async function getIncident(req, res) {
+    try {
+        const incident = await findIncident(req.params.id);
+        if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+        return res.json({ incident });
+    } catch (error) {
+        console.error("[DB] Gagal membaca incident:", error);
+        return res.status(500).json({ error: "Gagal membaca incident." });
+    }
+}
+
+export async function updateIncident(req, res) {
+    const body = req.body || {};
+    const updates = {};
+    for (const key of ["description", "location", "latitude", "longitude", "imageUrl"]) {
+        if (Object.hasOwn(body, key)) updates[key] = body[key];
+    }
+    if (req.file) updates.imageUrl = `/uploads/${req.file.filename}`;
+    if (Object.hasOwn(updates, "description") &&
+        (typeof updates.description !== "string" || !updates.description.trim())) {
+        return validationError(req, res, "description harus berupa string tidak kosong");
+    }
+    if (Object.hasOwn(updates, "description")) updates.description = updates.description.trim();
+    for (const key of ["location", "imageUrl"]) {
+        if (Object.hasOwn(updates, key) && updates[key] !== null && typeof updates[key] !== "string") {
+            return validationError(req, res, `${key} harus berupa string atau null`);
+        }
+    }
+    for (const key of ["latitude", "longitude"]) {
+        if (Object.hasOwn(updates, key) && updates[key] !== null) {
+            updates[key] = Number(updates[key]);
+            if (!Number.isFinite(updates[key])) {
+                return validationError(req, res, `${key} harus berupa angka atau null`);
+            }
+            const [min, max] = key === "latitude" ? [-90, 90] : [-180, 180];
+            if (updates[key] < min || updates[key] > max) {
+                return validationError(req, res, `${key} di luar rentang yang valid`);
+            }
+        }
+    }
+    if (!Object.keys(updates).length) {
+        return validationError(req, res, "Tidak ada field incident yang dapat diperbarui");
+    }
+    try {
+        const previous = await findIncident(req.params.id);
+        if (!previous) {
+            if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+            return res.status(404).json({ error: "incident_id tidak ditemukan" });
+        }
+        const incident = await updateIncidentRecord(req.params.id, updates);
+        if (previous.imageUrl && previous.imageUrl !== incident?.imageUrl) {
+            await removeStoredImage(previous.imageUrl);
+        }
+        return res.json({ incident });
+    } catch (error) {
+        if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+        console.error("[DB] Gagal memperbarui incident:", error);
+        return res.status(500).json({ error: "Gagal memperbarui incident." });
+    }
+}
+
+export async function deleteIncident(req, res) {
+    try {
+        const incident = await findIncident(req.params.id);
+        if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+        const deleted = await removeIncident(req.params.id);
+        if (!deleted) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+        await removeStoredImage(incident.imageUrl);
+        return res.status(204).end();
+    } catch (error) {
+        console.error("[DB] Gagal menghapus incident:", error);
+        return res.status(500).json({ error: "Gagal menghapus incident." });
+    }
 }
 
 function writeEvent(res, event, payload) {
@@ -79,12 +198,25 @@ function makeAgentStates(logs, currentNode = null, flagged = false) {
 
 export async function streamIncident(req, res) {
     const id = req.query.incident_id;
-    const incident = incidents.get(id);
+    let incident;
+    try {
+        incident = await findIncident(id);
+    } catch (error) {
+        console.error("[DB] Gagal mengambil incident untuk stream:", error);
+        return res.status(500).json({ error: "Gagal membaca incident dari database." });
+    }
 
     if (!incident) {
         return res.status(404).json({
             error: "incident_id tidak ditemukan"
         });
+    }
+
+    try {
+        await saveIncidentResult(id, { status: "processing", decision: null });
+    } catch (error) {
+        console.error("[DB] Gagal memperbarui status incident:", error);
+        return res.status(500).json({ error: "Gagal memperbarui status incident." });
     }
 
     res.setHeader("Content-Type", "text/event-stream");
@@ -220,8 +352,10 @@ export async function streamIncident(req, res) {
             decision: latest.decision
         });
 
-        incident.status = flagged ? "flagged" : "completed";
-        incident.decision = latest.decision;
+        await saveIncidentResult(id, {
+            status: flagged ? "flagged" : "completed",
+            decision: latest.decision,
+        });
 
     } catch (err) {
         console.error("[PIPELINE ERROR]", err);
@@ -244,7 +378,11 @@ export async function streamIncident(req, res) {
             error: "Pipeline gagal. Coba lagi atau aktifkan DEMO_MODE."
         });
 
-        incident.status = "failed";
+        try {
+            await saveIncidentResult(id, { status: "failed", decision: null });
+        } catch (saveError) {
+            console.error("[DB] Gagal menyimpan status failed:", saveError);
+        }
 
     } finally {
         if (!disconnected) {

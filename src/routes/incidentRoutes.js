@@ -1,3 +1,20 @@
 import { Router } from "express";
-import { createIncident,streamIncident } from "../controllers/incidentController.js";
-const router=Router();router.post("/incidents",createIncident);router.get("/stream",streamIncident);export default router;
+import {
+  createIncident,
+  deleteIncident,
+  getIncident,
+  getIncidents,
+  streamIncident,
+  updateIncident,
+} from "../controllers/incidentController.js";
+import { receiveIncidentImage } from "../services/imageStorage.js";
+
+const router = Router();
+router.get("/incidents", getIncidents);
+router.post("/incidents", receiveIncidentImage, createIncident);
+router.get("/incidents/:id", getIncident);
+router.patch("/incidents/:id", receiveIncidentImage, updateIncident);
+router.delete("/incidents/:id", deleteIncident);
+router.get("/stream", streamIncident);
+
+export default router;
