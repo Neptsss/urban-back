@@ -233,6 +233,15 @@ Payload SSE adalah stream, bukan satu JSON respons biasa. `200 OK` hanya berarti
 
 > Controller menjalankan graph ketika endpoint stream dipanggil. Memanggil stream endpoint lagi dengan incident ID yang sama dapat memulai pemrosesan graph lagi; belum ada mekanisme idempotensi/pencegahan proses ganda.
 
+### C. Lihat, ubah, dan hapus incident
+
+- `GET /api/incidents?limit=20&offset=0` — daftar incident.
+- `GET /api/incidents/:id` — detail incident.
+- `PATCH /api/incidents/:id` — ubah deskripsi, lokasi, atau koordinat. Untuk mengganti gambar, gunakan Body → form-data dengan field file `image`.
+- `DELETE /api/incidents/:id` — hapus incident dan file gambar upload-nya.
+
+Setelah incident diubah, status kembali menjadi `queued` dan keputusan sebelumnya dihapus. Panggil endpoint stream lagi untuk analisis ulang. Penyimpanan incident pada branch ini memakai memory, jadi datanya hilang saat server restart; file upload tersimpan di `storage/uploads/`.
+
 ## 7. Troubleshooting
 
 ### `description wajib berupa string tidak kosong`

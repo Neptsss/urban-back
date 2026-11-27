@@ -21,8 +21,8 @@ export async function createIncident(req, res) {
         id: randomUUID(),
         description: description.trim(),
         location: location || null,
-        latitude: latitude == null ? undefined : Number(latitude),
-        longitude: longitude == null ? undefined : Number(longitude),
+        latitude: latitude == null || latitude === "" ? undefined : Number(latitude),
+        longitude: longitude == null || longitude === "" ? undefined : Number(longitude),
         imageUrl: req.file ? `/uploads/${req.file.filename}` : (imageUrl || undefined),
         createdAt: new Date().toISOString(),
         status: "queued"
@@ -31,6 +31,79 @@ export async function createIncident(req, res) {
     incidents.set(incident.id, incident);
 
     return res.status(201).json({ incident });
+}
+
+export function getIncidents(req, res) {
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+    const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
+    const all = [...incidents.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return res.json({ incidents: all.slice(offset, offset + limit), total: all.length, limit, offset });
+}
+
+export function getIncident(req, res) {
+    const incident = incidents.get(req.params.id);
+    if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+    return res.json({ incident });
+}
+
+export async function updateIncident(req, res) {
+    const incident = incidents.get(req.params.id);
+    if (!incident) {
+        if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+        return res.status(404).json({ error: "incident_id tidak ditemukan" });
+    }
+
+    const body = req.body || {};
+    const updates = {};
+    for (const key of ["description", "location", "latitude", "longitude", "imageUrl"]) {
+        if (Object.hasOwn(body, key)) updates[key] = body[key];
+    }
+    if (req.file) updates.imageUrl = `/uploads/${req.file.filename}`;
+
+    if (Object.hasOwn(updates, "description")) {
+        if (typeof updates.description !== "string" || !updates.description.trim()) {
+            if (req.file) await removeStoredImage(updates.imageUrl).catch(() => {});
+            return res.status(400).json({ error: "description harus berupa string tidak kosong" });
+        }
+        updates.description = updates.description.trim();
+    }
+    for (const key of ["location", "imageUrl"]) {
+        if (Object.hasOwn(updates, key) && updates[key] !== null && typeof updates[key] !== "string") {
+            if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+            return res.status(400).json({ error: `${key} harus berupa string atau null` });
+        }
+    }
+    for (const key of ["latitude", "longitude"]) {
+        if (!Object.hasOwn(updates, key)) continue;
+        if (updates[key] === "") updates[key] = null;
+        if (updates[key] === null) continue;
+        updates[key] = Number(updates[key]);
+        const [min, max] = key === "latitude" ? [-90, 90] : [-180, 180];
+        if (!Number.isFinite(updates[key]) || updates[key] < min || updates[key] > max) {
+            if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
+            return res.status(400).json({ error: `${key} di luar rentang yang valid` });
+        }
+    }
+    if (!Object.keys(updates).length) {
+        return res.status(400).json({ error: "Tidak ada field incident yang dapat diperbarui" });
+    }
+
+    const oldImage = incident.imageUrl;
+    Object.assign(incident, updates, {
+        status: "queued",
+        decision: null,
+        updatedAt: new Date().toISOString(),
+    });
+    if (oldImage && oldImage !== incident.imageUrl) await removeStoredImage(oldImage);
+    return res.json({ incident });
+}
+
+export async function deleteIncident(req, res) {
+    const incident = incidents.get(req.params.id);
+    if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+    incidents.delete(req.params.id);
+    await removeStoredImage(incident.imageUrl);
+    return res.status(204).end();
 }
 
 function writeEvent(res, event, payload) {
