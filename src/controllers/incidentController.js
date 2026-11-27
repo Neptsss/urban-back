@@ -10,6 +10,8 @@ import {
     removeIncident,
     saveIncidentResult,
     updateIncident as updateIncidentRecord,
+    updateIncidentStatus as updateIncidentStatusRecord,
+    getIncidentStatusHistory,
 } from "../services/incidents.js";
 import { removeStoredImage } from "../services/imageStorage.js";
 
@@ -79,10 +81,45 @@ export async function getIncident(req, res) {
     try {
         const incident = await findIncident(req.params.id);
         if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
-        return res.json({ incident });
+        const statusHistory = await getIncidentStatusHistory(req.params.id);
+        return res.json({ incident: { ...incident, statusHistory } });
     } catch (error) {
         console.error("[DB] Gagal membaca incident:", error);
         return res.status(500).json({ error: "Gagal membaca incident." });
+    }
+}
+
+export async function updateIncidentStatus(req, res) {
+    const { status, note, changedBy } = req.body || {};
+    if (typeof status !== "string") {
+        return res.status(400).json({ error: "status wajib berupa string" });
+    }
+    if (note != null && typeof note !== "string") {
+        return res.status(400).json({ error: "note harus berupa string" });
+    }
+    if (changedBy != null && (typeof changedBy !== "string" || !changedBy.trim())) {
+        return res.status(400).json({ error: "changedBy harus berupa string tidak kosong" });
+    }
+    if (["approved", "resolved", "rejected"].includes(status) && !note?.trim()) {
+        return res.status(400).json({ error: `note wajib diisi untuk status ${status}` });
+    }
+    try {
+        const incident = await updateIncidentStatusRecord(req.params.id, {
+            status,
+            note: note?.trim() || null,
+            changedBy: changedBy?.trim() || "operator",
+        });
+        if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+        return res.json({ incident });
+    } catch (error) {
+        if (error.code === "INVALID_STATUS") {
+            return res.status(400).json({ error: error.message });
+        }
+        if (error.code === "INVALID_STATUS_TRANSITION") {
+            return res.status(409).json({ error: error.message });
+        }
+        console.error("[DB] Gagal memperbarui status incident:", error);
+        return res.status(500).json({ error: "Gagal memperbarui status incident." });
     }
 }
 
@@ -353,7 +390,7 @@ export async function streamIncident(req, res) {
         });
 
         await saveIncidentResult(id, {
-            status: flagged ? "flagged" : "completed",
+            status: flagged ? "flagged" : "awaiting_approval",
             decision: latest.decision,
         });
 

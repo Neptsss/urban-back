@@ -245,9 +245,29 @@ Payload SSE adalah stream, bukan satu JSON respons biasa. `200 OK` hanya berarti
 - `GET /api/incidents?limit=20&offset=0` — daftar incident terbaru dengan pagination.
 - `GET /api/incidents/:id` — detail incident, termasuk keputusan jika pipeline sudah selesai.
 - `PATCH /api/incidents/:id` — ubah `description`, `location`, `latitude`, `longitude`, atau `imageUrl`; unggah/ganti file dengan field multipart `image`.
+- `PATCH /api/incidents/:id/status` — ubah status operasional dengan validasi transisi dan catatan audit.
 - `DELETE /api/incidents/:id` — hapus incident.
 
-Status incident berubah menjadi `processing` ketika stream dimulai, lalu `completed`, `flagged`, atau `failed`. Keputusan akhir disimpan dalam kolom JSONB `decision`.
+Status incident berubah menjadi `processing` ketika stream dimulai, lalu `awaiting_approval`, `flagged`, atau `failed`. Keputusan akhir disimpan dalam kolom JSONB `decision`.
+
+Alur status operasional: `awaiting_approval` → `approved` → `dispatched` → `in_progress` → `resolved`. Insiden `flagged` dapat disetujui langsung oleh supervisor/operator setelah tinjauan, dikembalikan ke `awaiting_approval`, atau ditolak. Insiden `failed`/`rejected` dapat dibuka kembali ke `queued`, dan `resolved` dapat dibuka kembali jika perlu.
+
+Contoh menyetujui keputusan melalui Postman:
+
+```http
+PATCH http://localhost:8000/api/incidents/ID_INCIDENT/status
+Content-Type: application/json
+```
+
+```json
+{
+  "status": "approved",
+  "changedBy": "Operator Demo",
+  "note": "Rekomendasi sudah ditinjau dan disetujui."
+}
+```
+
+Lanjutkan dengan request PATCH yang sama untuk status `dispatched`, `in_progress`, lalu `resolved`. Status `resolved` dan `rejected` mewajibkan `note`. Detail incident menyertakan `statusHistory` untuk melihat perubahan status dan catatannya. Endpoint ini belum memakai autentikasi, jadi `changedBy` adalah label input dari pemanggil dan belum terverifikasi.
 
 ## 7. Troubleshooting
 

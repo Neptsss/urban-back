@@ -41,10 +41,24 @@ export async function initializeDatabase() {
       status VARCHAR(30) NOT NULL DEFAULT 'queued',
       decision JSONB,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      resolved_at TIMESTAMPTZ
     )
   `);
+  await pool.query(`ALTER TABLE incidents ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ`);
   await pool.query(`CREATE INDEX IF NOT EXISTS incidents_created_at_idx ON incidents (created_at DESC)`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS incident_status_history (
+      id BIGSERIAL PRIMARY KEY,
+      incident_id UUID NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+      from_status VARCHAR(30),
+      to_status VARCHAR(30) NOT NULL,
+      note TEXT,
+      changed_by VARCHAR(120) NOT NULL DEFAULT 'system',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS incident_status_history_incident_idx ON incident_status_history (incident_id, created_at)`);
 }
 
 export { pool };
