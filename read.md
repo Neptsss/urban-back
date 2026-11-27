@@ -176,10 +176,11 @@ Request:
 
 ```http
 POST http://localhost:8000/api/incidents
-Content-Type: application/json
 ```
 
-Body → raw → JSON:
+Untuk laporan tanpa gambar, pilih Body → raw → JSON dengan `application/json`. Untuk mengirim foto, pilih Body → form-data, tambahkan field teks `description`, `location`, `latitude`, `longitude`, lalu field `image` bertipe **File**. Jangan set header `Content-Type` secara manual; biarkan Postman membuat header multipart beserta boundary-nya.
+
+Contoh body JSON tanpa gambar:
 
 ```json
 {
@@ -196,7 +197,7 @@ Field:
 - `location` (opsional): deskripsi lokasi.
 - `latitude` (opsional): latitude numerik.
 - `longitude` (opsional): longitude numerik.
-- `imageUrl` (opsional): URL gambar jika didukung oleh agent yang digunakan.
+- Gambar opsional: gunakan `image` bertipe File melalui `multipart/form-data`, atau `imageUrl` HTTPS. Upload disimpan di `storage/uploads/` (maksimal 10 MB; JPEG, PNG, WEBP, atau GIF).
 
 Respons sukses umumnya berstatus `201 Created` dan berisi objek `incident`, termasuk `id`. **Simpan nilai `incident.id`**, karena diperlukan untuk request stream.
 
@@ -236,7 +237,7 @@ Payload SSE adalah stream, bukan satu JSON respons biasa. `200 OK` hanya berarti
 
 ### `description wajib berupa string tidak kosong`
 
-POST body harus dikirim melalui **Body → raw → JSON**, bukan Query Params. Pastikan field `description` ada dan bukan string kosong.
+POST body dapat dikirim sebagai **Body → raw → JSON** atau **Body → form-data** untuk upload foto. Pastikan field `description` ada dan bukan string kosong.
 
 ### Konflik nama state dan node LangGraph
 

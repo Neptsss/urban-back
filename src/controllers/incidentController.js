@@ -3,13 +3,15 @@ import { randomUUID } from "node:crypto";
 import { incidentGraph } from "../graph/graph.js";
 import { makeLog } from "../utils/logger.js";
 import { demoDecision, demoStates } from "../utils/demo.js";
+import { removeStoredImage } from "../services/imageStorage.js";
 
 export const incidents = new Map();
 
-export function createIncident(req, res) {
+export async function createIncident(req, res) {
     const { description, location, latitude, longitude, imageUrl } = req.body || {};
 
     if (typeof description !== "string" || !description.trim()) {
+        if (req.file) await removeStoredImage(`/uploads/${req.file.filename}`).catch(() => {});
         return res.status(400).json({
             error: "description wajib berupa string tidak kosong"
         });
@@ -21,7 +23,7 @@ export function createIncident(req, res) {
         location: location || null,
         latitude: latitude == null ? undefined : Number(latitude),
         longitude: longitude == null ? undefined : Number(longitude),
-        imageUrl: imageUrl || undefined,
+        imageUrl: req.file ? `/uploads/${req.file.filename}` : (imageUrl || undefined),
         createdAt: new Date().toISOString(),
         status: "queued"
     };
