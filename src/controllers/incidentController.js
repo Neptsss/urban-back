@@ -7,6 +7,38 @@ import { removeStoredImage } from "../services/imageStorage.js";
 
 export const incidents = new Map();
 
+const allowedStatusTransitions = {
+    queued: ["processing"],
+    processing: ["awaiting_approval", "flagged", "failed"],
+    flagged: ["awaiting_approval", "approved", "rejected"],
+    awaiting_approval: ["approved", "rejected"],
+    completed: ["approved", "rejected"],
+    approved: ["dispatched", "rejected"],
+    dispatched: ["in_progress"],
+    in_progress: ["resolved"],
+    failed: ["queued"],
+    rejected: ["queued"],
+    resolved: ["queued"],
+};
+
+function setIncidentStatus(incident, status, { note = null, changedBy = "system" } = {}) {
+    const fromStatus = incident.status;
+    incident.status = status;
+    incident.updatedAt = new Date().toISOString();
+    if (status === "resolved") incident.resolvedAt = incident.updatedAt;
+    else if (fromStatus === "resolved") incident.resolvedAt = null;
+    incident.statusHistory ||= [];
+    if (fromStatus !== status) {
+        incident.statusHistory.push({
+            fromStatus,
+            toStatus: status,
+            note,
+            changedBy,
+            createdAt: incident.updatedAt,
+        });
+    }
+}
+
 export async function createIncident(req, res) {
     const { description, location, latitude, longitude, imageUrl } = req.body || {};
 
@@ -25,7 +57,16 @@ export async function createIncident(req, res) {
         longitude: longitude == null || longitude === "" ? undefined : Number(longitude),
         imageUrl: req.file ? `/uploads/${req.file.filename}` : (imageUrl || undefined),
         createdAt: new Date().toISOString(),
-        status: "queued"
+        updatedAt: new Date().toISOString(),
+        status: "queued",
+        decision: null,
+        statusHistory: [{
+            fromStatus: null,
+            toStatus: "queued",
+            note: "Laporan diterima.",
+            changedBy: "system",
+            createdAt: new Date().toISOString(),
+        }],
     };
 
     incidents.set(incident.id, incident);
@@ -43,6 +84,36 @@ export function getIncidents(req, res) {
 export function getIncident(req, res) {
     const incident = incidents.get(req.params.id);
     if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+    return res.json({ incident });
+}
+
+export function updateIncidentStatus(req, res) {
+    const incident = incidents.get(req.params.id);
+    if (!incident) return res.status(404).json({ error: "incident_id tidak ditemukan" });
+
+    const { status, note, changedBy } = req.body || {};
+    if (typeof status !== "string" || !Object.hasOwn(allowedStatusTransitions, status)) {
+        return res.status(400).json({ error: "status tidak dikenal" });
+    }
+    if (note != null && typeof note !== "string") {
+        return res.status(400).json({ error: "note harus berupa string" });
+    }
+    if (changedBy != null && (typeof changedBy !== "string" || !changedBy.trim())) {
+        return res.status(400).json({ error: "changedBy harus berupa string tidak kosong" });
+    }
+    if (["approved", "resolved", "rejected"].includes(status) && !note?.trim()) {
+        return res.status(400).json({ error: `note wajib diisi untuk status ${status}` });
+    }
+    if (!allowedStatusTransitions[incident.status]?.includes(status)) {
+        return res.status(409).json({
+            error: `Perubahan status dari ${incident.status} ke ${status} tidak diizinkan.`,
+        });
+    }
+
+    setIncidentStatus(incident, status, {
+        note: note?.trim() || null,
+        changedBy: changedBy?.trim() || "operator",
+    });
     return res.json({ incident });
 }
 
@@ -89,11 +160,22 @@ export async function updateIncident(req, res) {
     }
 
     const oldImage = incident.imageUrl;
+    const oldStatus = incident.status;
     Object.assign(incident, updates, {
         status: "queued",
         decision: null,
         updatedAt: new Date().toISOString(),
     });
+    if (oldStatus !== "queued") {
+        incident.statusHistory ||= [];
+        incident.statusHistory.push({
+            fromStatus: oldStatus,
+            toStatus: "queued",
+            note: "Detail laporan berubah; keputusan perlu dianalisis ulang.",
+            changedBy: "system",
+            createdAt: incident.updatedAt,
+        });
+    }
     if (oldImage && oldImage !== incident.imageUrl) await removeStoredImage(oldImage);
     return res.json({ incident });
 }
@@ -161,6 +243,8 @@ export async function streamIncident(req, res) {
             error: "incident_id tidak ditemukan"
         });
     }
+
+    setIncidentStatus(incident, "processing");
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -295,7 +379,7 @@ export async function streamIncident(req, res) {
             decision: latest.decision
         });
 
-        incident.status = flagged ? "flagged" : "completed";
+        setIncidentStatus(incident, flagged ? "flagged" : "awaiting_approval");
         incident.decision = latest.decision;
 
     } catch (err) {
@@ -319,7 +403,7 @@ export async function streamIncident(req, res) {
             error: "Pipeline gagal. Coba lagi atau aktifkan DEMO_MODE."
         });
 
-        incident.status = "failed";
+        setIncidentStatus(incident, "failed");
 
     } finally {
         if (!disconnected) {

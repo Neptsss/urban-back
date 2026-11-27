@@ -238,9 +238,12 @@ Payload SSE adalah stream, bukan satu JSON respons biasa. `200 OK` hanya berarti
 - `GET /api/incidents?limit=20&offset=0` — daftar incident.
 - `GET /api/incidents/:id` — detail incident.
 - `PATCH /api/incidents/:id` — ubah deskripsi, lokasi, atau koordinat. Untuk mengganti gambar, gunakan Body → form-data dengan field file `image`.
+- `PATCH /api/incidents/:id/status` — ubah status operasional dan simpan catatan perubahan.
 - `DELETE /api/incidents/:id` — hapus incident dan file gambar upload-nya.
 
-Setelah incident diubah, status kembali menjadi `queued` dan keputusan sebelumnya dihapus. Panggil endpoint stream lagi untuk analisis ulang. Penyimpanan incident pada branch ini memakai memory, jadi datanya hilang saat server restart; file upload tersimpan di `storage/uploads/`.
+Status setelah analisis adalah `awaiting_approval` atau `flagged`. Alur operasional: `awaiting_approval` → `approved` → `dispatched` → `in_progress` → `resolved`. Incident `flagged` dapat disetujui setelah ditinjau, dikembalikan ke `awaiting_approval`, atau ditolak. Status `approved`, `resolved`, dan `rejected` memerlukan catatan (`note`).
+
+Contoh request status: `PATCH /api/incidents/ID/status` dengan JSON `{"status":"approved","changedBy":"Operator Demo","note":"Sudah ditinjau."}`. Riwayat status tampil pada detail incident dalam `statusHistory`. Mengubah detail laporan mengembalikan status ke `queued` dan menghapus keputusan agar bisa dianalisis ulang. Data incident/history memakai memory dan hilang saat server restart; file upload tersimpan di `storage/uploads/`.
 
 ## 7. Troubleshooting
 
