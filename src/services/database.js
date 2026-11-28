@@ -59,6 +59,19 @@ export async function initializeDatabase() {
     )
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS incident_status_history_incident_idx ON incident_status_history (incident_id, created_at)`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id UUID PRIMARY KEY,
+      email VARCHAR(254) NOT NULL UNIQUE,
+      name VARCHAR(120) NOT NULL,
+      password_hash TEXT NOT NULL,
+      role VARCHAR(20) NOT NULL CHECK (role IN ('petugas', 'warga')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check`);
+  await pool.query(`UPDATE users SET role = CASE WHEN role = 'viewer' THEN 'warga' ELSE 'petugas' END WHERE role IN ('admin', 'operator', 'viewer')`);
+  await pool.query(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('petugas', 'warga'))`);
 }
 
 export { pool };

@@ -131,6 +131,13 @@ PORT=8000
 GEMINI_API_KEY=ISI_API_KEY_ANDA
 DEMO_MODE=false
 CORS_ORIGIN=http://localhost:3000
+AUTH_JWT_SECRET=buat_secret_acak_minimal_32_karakter
+PETUGAS_EMAIL=petugas@example.com
+PETUGAS_NAME=Petugas
+PETUGAS_PASSWORD=ganti_dengan_password_kuat_minimal_12
+WARGA_EMAIL=warga@example.com
+WARGA_NAME=Warga
+WARGA_PASSWORD=ganti_dengan_password_kuat_minimal_12
 DATABASE_URL=postgresql://postgres:password_anda@localhost:5432/urban_incident_coordinator
 ```
 
@@ -144,6 +151,36 @@ Cek koneksi dengan `GET http://localhost:8000/health/db`. Respons `200` berarti 
 - `CORS_ORIGIN`: origin frontend. Beberapa origin dapat dipisahkan dengan koma, sesuai konfigurasi backend.
 - `DATABASE_URL`: URL koneksi PostgreSQL. Jangan commit file `.env`; lindungi kredensial database seperti API key.
 - `PGSSL`: set `true` jika server PostgreSQL mewajibkan SSL.
+- `AUTH_JWT_SECRET`: secret acak minimal 32 karakter untuk menandatangani token login. Server tidak akan mulai jika nilainya belum valid.
+- `PETUGAS_EMAIL`, `PETUGAS_NAME`, `PETUGAS_PASSWORD`: opsional untuk membuat akun petugas pertama saat server mulai. Email dan password harus diatur bersama, password minimal 12 karakter. Setelah akun petugas ada, variabel ini tidak mengubah akun.
+- `WARGA_EMAIL`, `WARGA_NAME`, `WARGA_PASSWORD`: opsional untuk menyiapkan satu akun warga dengan cara yang sama. Email dan password harus diatur bersama, password minimal 12 karakter. Warga tersebut dapat langsung login; variabel ini tidak mengubah akun yang sudah terdaftar.
+
+### Login dan role
+
+Backend menyediakan dua role pengguna:
+
+- `petugas`: membaca, membuat, mengubah, dan menghapus insiden; serta membuat akun pengguna.
+- `warga`: hanya membaca insiden dan stream.
+
+Petugas dan warga dapat mendaftar sendiri melalui endpoint publik `POST /api/auth/register`, dengan memilih role `petugas` atau `warga`. Registrasi berhasil langsung mengembalikan token dan data pengguna, sehingga pengguna dapat langsung memakai aplikasi tanpa login terpisah. Contoh body:
+
+```json
+{ "email": "warga@example.com", "name": "Nama Warga", "password": "password-minimal-12", "role": "warga" }
+```
+
+Jika ingin menyediakan akun awal dari `.env`, variabel `PETUGAS_*` dan `WARGA_*` tetap dapat digunakan. Untuk login atau login kembali, kedua role menggunakan `POST /api/auth/login`:
+
+```json
+{ "email": "petugas@example.com", "password": "password-yang-dikonfigurasi" }
+```
+
+Respons memuat `token` dan objek `user`. Kirim token pada endpoint insiden dan endpoint terproteksi lainnya dengan header `Authorization: Bearer <token>`. Token berlaku 8 jam. Petugas dapat membuat akun berikutnya lewat `POST /api/auth/users` dengan bearer token petugas dan body:
+
+```json
+{ "email": "warga@example.com", "name": "Nama Warga", "password": "password-minimal-12", "role": "warga" }
+```
+
+`GET /api/auth/me` mengembalikan identitas pengguna dari token. Endpoint login bersifat publik; seluruh endpoint `/api/incidents`, `/api/stream`, `/api/auth/me`, dan pembuatan pengguna membutuhkan token sesuai izin role.
 
 ### Langkah 4 — Jalankan backend
 

@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import incidentRoutes from "./routes/incidentRoutes.js";
+import authRoutes from "./routes/authRoutes.js";
 import { checkDatabase } from "./services/database.js";
 import { uploadDirectory } from "./services/imageStorage.js";
 
@@ -43,6 +44,7 @@ app.get("/health/db", async (_req, res) => {
     }
 });
 
+app.use("/api/auth", authRoutes);
 app.use("/api", incidentRoutes);
 
 app.use((err, _req, res, _next) => {
